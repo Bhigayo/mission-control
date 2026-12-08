@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mission Control</title>
+<meta name="claude:search" content="A retro CRT-style personal productivity terminal for a winter break: countdowns to key deadlines, missions broken into tasks, a two-week schedule with work shifts, a theory test score log with a coach that spots weak topics, savings goals and a reward arcade that turns finished tasks into play time. Green phosphor screen with scanlines, boot sequence and a command line, like an old computer terminal or mission control console.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=VT323&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm operator console, dry and a little playful
+   IDEA: a 1980s phosphor terminal running the break like a mission
+   PICTURE: four countdown monitors across the top, live task board below
+   COLOUR/TYPE: phosphor green on CRT black, amber for warnings, red for overdue; VT323 + IBM Plex Mono
+   LAYOUT: countdown strip, then board (missions + today) beside side rail (schedule, theory, vault, arcade, comms), command line at the foot */
+:root{color-scheme:dark;--bg:#050a06;--panel:#08120a;--line:#1c3d22;--ink:#b9f7c4;--dim:#5f9a6a;--hi:#39ff6a;--amber:#ffb53d;--red:#ff5c5c;--mono:'IBM Plex Mono',ui-monospace,Menlo,Consolas,monospace;--crt:'VT323',var(--mono)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:radial-gradient(ellipse at 50% 30%,#0b1a0e 0%,var(--bg) 70%);color:var(--ink);font:15px/1.55 var(--mono);overflow-x:clip;min-height:100vh;text-shadow:0 0 6px rgba(57,255,106,.25)}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px);z-index:50}
+button,input,select{font:inherit;color:inherit}
+button{background:transparent;border:1px solid var(--line);border-radius:3px;padding:8px 12px;min-height:40px;cursor:pointer}
+button:hover{border-color:var(--hi);color:var(--hi)}
+:focus-visible{outline:2px solid var(--hi);outline-offset:2px}
+input,select{background:#030703;border:1px solid var(--line);border-radius:3px;padding:8px 10px;min-height:40px;font-size:16px}
+h2{font:400 26px/1.05 var(--crt);margin:0;color:var(--hi);letter-spacing:.5px}
+.muted{color:var(--dim)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#boot{position:fixed;inset:0;background:#020402;z-index:60;display:flex;align-items:center;justify-content:center;padding:24px;transition:opacity .5s}
+#boot.off{opacity:0;pointer-events:none}
+#boot pre{font:22px/1.3 var(--crt);color:var(--hi);max-width:640px;width:100%;white-space:pre-wrap;margin:0}
+#boot .cur{animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+</style>
+<div id="boot" role="presentation"><pre id="bootTxt"></pre></div>
+
+<style>
+.wrap{max-width:1240px;margin:0 auto;padding:18px max(4vw,14px) 40px}
+header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 20px;border-bottom:1px solid var(--line);padding-bottom:12px}
+header h1{font:400 clamp(34px,5vw,50px)/1 var(--crt);margin:0;color:var(--hi)}
+header .meta{font:400 22px/1 var(--crt);color:var(--dim);display:flex;gap:18px;flex-wrap:wrap}
+#clock{color:var(--ink)}
+.brief{margin:14px 0 0;font:400 21px/1.3 var(--crt);color:var(--ink)}
+.monitors{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:16px}
+.mon{border:2px solid var(--line);border-radius:14px;background:linear-gradient(180deg,#0a1a0d,#050c06);padding:14px 16px 12px;box-shadow:inset 0 0 30px rgba(57,255,106,.07),0 6px 0 #020402}
+.mon .lbl{font-size:13px;color:var(--dim)}
+.mon .n{font:400 clamp(54px,7vw,78px)/.9 var(--crt);color:var(--hi);margin:6px 0 2px}
+.mon .n small{font-size:24px;color:var(--dim);margin-left:4px}
+.mon .d{font-size:13px}
+.mon .bar{height:6px;background:#0f2413;border-radius:3px;margin-top:10px;overflow:hidden}
+.mon .bar i{display:block;height:100%;background:var(--hi)}
+.mon.warn .n{color:var(--amber)}.mon.warn .bar i{background:var(--amber)}
+.mon.done{opacity:.5}
+@media(max-width:900px){.monitors{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<div class="wrap">
+<header>
+  <h1>MISSION CONTROL</h1>
+  <div class="meta"><span id="dateTxt"></span><span id="clock">--:--:--</span><span>CREDITS <b id="credHdr" style="color:var(--amber)">0</b></span></div>
+</header>
+<p class="brief" id="brief">&gt; Loading briefing…</p>
+<section class="monitors" id="monitors" aria-label="Countdowns"></section>
+
+<style>
+.grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;margin-top:18px}
+.pane{border:1px solid var(--line);background:var(--panel);border-radius:6px;padding:16px;margin-bottom:16px}
+.pane-h{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+.tabs button.on{background:var(--hi);color:#041006;border-color:var(--hi);text-shadow:none}
+.task{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:8px 0;border-bottom:1px dashed var(--line)}
+.task:last-child{border-bottom:0}
+.chk{width:26px;height:26px;min-height:26px;padding:0;border:1px solid var(--dim);display:grid;place-items:center;font-size:16px}
+.task.done .t{text-decoration:line-through;color:var(--dim)}
+.due{font-size:13px;white-space:nowrap;color:var(--dim)}
+.due.late{color:var(--red)}.due.today{color:var(--amber)}
+.x{border:0;min-height:32px;padding:4px 8px;color:var(--dim)}
+.tag{font-size:12px;border:1px solid var(--line);padding:1px 6px;border-radius:3px;color:var(--dim);margin-right:6px;white-space:nowrap}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.row input{flex:1 1 160px}
+.prog{font:400 20px var(--crt);color:var(--dim)}
+.empty{color:var(--dim);padding:8px 0}
+@media(max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
+</style>
+<div class="grid">
+<div>
+  <section class="pane" aria-labelledby="hToday">
+    <div class="pane-h"><h2 id="hToday">TODAY.LOG</h2><span class="prog" id="todayProg"></span></div>
+    <div id="today"></div>
+  </section>
+
+  <section class="pane" aria-labelledby="hMis">
+    <div class="pane-h"><h2 id="hMis">MISSIONS.EXE</h2><span class="prog" id="misProg"></span></div>
+    <div class="tabs" id="misTabs"></div>
+    <div id="misList"></div>
+    <form class="row" id="addTask">
+      <input id="newTask" placeholder="New task…" aria-label="New task">
+      <input id="newDue" type="date" aria-label="Due date" style="flex:0 1 170px">
+      <button>ADD</button>
+    </form>
+  </section>
+
+  <section class="pane" aria-labelledby="hSch">
+    <div class="pane-h"><h2 id="hSch">SCHEDULE.SYS</h2><span class="muted" style="font-size:13px">next 14 days</span></div>
+    <div class="row" style="margin:0 0 10px;align-items:center"><span class="muted" style="font-size:13px">Shift days:</span><span id="shiftDays" style="display:flex;gap:4px;flex-wrap:wrap"></span></div>
+    <div id="sched"></div>
+    <form class="row" id="addEv">
+      <input id="evLabel" placeholder="Plan something (night out, gym, cinema…)" aria-label="Event">
+      <input id="evDate" type="date" aria-label="Event date" style="flex:0 1 170px">
+      <button>ADD</button>
+    </form>
+  </section>
+</div>
+
+<style>
+.day{display:grid;grid-template-columns:86px minmax(0,1fr);gap:10px;padding:7px 0;border-bottom:1px dashed var(--line)}
+.day .dn{font:400 22px/1 var(--crt);color:var(--dim);white-space:nowrap}
+.day.is-today .dn{color:var(--hi)}
+.day ul{list-style:none;margin:0;padding:0;font-size:14px}
+.day li.shift{color:var(--amber)}.day li.ev{color:var(--hi)}.day li.dl{color:var(--red)}
+.bars{display:flex;align-items:flex-end;gap:4px;height:70px;border-bottom:1px solid var(--line);position:relative;margin:8px 0 4px}
+.bars i{flex:1;background:var(--dim);min-width:6px;max-width:26px}
+.bars i.pass{background:var(--hi)}
+.bars .pl{position:absolute;left:0;right:0;border-top:1px dashed var(--amber);pointer-events:none;opacity:.7}
+.goal{padding:8px 0;border-bottom:1px dashed var(--line)}
+.goal .gt{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.meter{height:10px;background:#0f2413;border-radius:2px;overflow:hidden;margin:6px 0}
+.meter i{display:block;height:100%;background:var(--hi)}
+.big{font:400 52px/1 var(--crt);color:var(--amber)}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.chips button{min-height:34px;padding:4px 9px;font-size:13px}
+.chips button.on{border-color:var(--amber);color:var(--amber)}
+.coach{margin-top:14px;border-top:1px solid var(--line);padding-top:12px;font-size:14px}
+.coach h3{font:400 22px/1 var(--crt);color:var(--amber);margin:0 0 8px}
+.coach p{margin:0 0 8px}.coach .tip{color:var(--dim);font-size:13px;display:block}
+.log{font-size:13px;color:var(--dim);margin-top:8px;max-height:110px;overflow:auto}
+</style>
+<div>
+  <section class="pane" aria-labelledby="hTh">
+    <div class="pane-h"><h2 id="hTh">THEORY.TST</h2><span class="prog" id="thStreak"></span></div>
+    <div class="muted" style="font-size:13px">Multiple choice — pass 43/50</div>
+    <div class="bars" id="mockBars"></div>
+    <div class="muted" style="font-size:13px;margin-top:10px">Hazard perception — pass 44/75</div>
+    <div class="bars" id="hazBars"></div>
+    <form class="row" id="addScore">
+      <select id="scType" aria-label="Test type"><option value="mock">Mock /50</option><option value="hazard">Hazard /75</option></select>
+      <input id="scVal" type="number" min="0" max="75" inputmode="numeric" placeholder="Score" aria-label="Score" style="flex:0 1 110px">
+      <button>LOG</button>
+    </form>
+    <div id="topicWrap"><div class="muted" style="font-size:13px;margin-top:10px">Topics you dropped marks in (tap all that apply):</div><div class="chips" id="topics"></div></div>
+    <div class="coach" id="coach" aria-live="polite"></div>
+  </section>
+
+  <section class="pane" aria-labelledby="hV">
+    <div class="pane-h"><h2 id="hV">VAULT.DAT</h2><span class="prog" id="vTot"></span></div>
+    <div id="vault"></div>
+    <p class="muted" style="font-size:12px;margin:8px 0 0">Starter goals and targets are placeholders — set your own.</p>
+    <form class="row" id="addGoal">
+      <input id="gName" placeholder="New goal" aria-label="Goal name">
+      <input id="gTarget" type="number" min="1" inputmode="decimal" placeholder="£ target" aria-label="Target" style="flex:0 1 110px">
+      <button>ADD</button>
+    </form>
+  </section>
+
+  <section class="pane" aria-labelledby="hA">
+    <div class="pane-h"><h2 id="hA">ARCADE</h2><span class="muted" style="font-size:13px">1 task done = 1 credit = 30 min</span></div>
+    <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap"><div class="big" id="cred">0</div><div class="muted">credits banked<br><span id="playWeek"></span></div></div>
+    <div class="row"><button id="playGta">SPEND 1 · GTA VI 30 MIN</button><button id="play2">SPEND 2 · GTA VI 1 HR</button></div>
+    <div class="log" id="aLog"></div>
+  </section>
+
+  <section class="pane" aria-labelledby="hC">
+    <div class="pane-h"><h2 id="hC">COMMS</h2><span class="prog" id="cStreak"></span></div>
+    <div class="row" style="margin-top:0;align-items:center">
+      <input id="cName" aria-label="Contact name" style="flex:1 1 120px">
+      <button id="cToday">SPOKE TODAY</button>
+    </div>
+    <div class="row"><span class="muted" style="align-self:center;font-size:13px">Next date:</span><input id="cNext" type="date" aria-label="Next date" style="flex:0 1 170px"><input id="cNextL" placeholder="Plan" aria-label="Date plan"></div>
+  </section>
+</div>
+</div>
+
+<style>
+.term{border:1px solid var(--line);background:#020502;border-radius:6px;padding:12px 14px}
+#tOut{font:400 20px/1.25 var(--crt);color:var(--ink);white-space:pre-wrap;max-height:180px;overflow:auto;margin:0 0 6px}
+.prompt{display:flex;align-items:center;gap:8px;font:400 22px var(--crt);color:var(--hi)}
+.prompt input{flex:1;border:0;background:transparent;font:400 22px var(--crt);color:var(--hi);padding:4px 0}
+.foot{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;font-size:13px}
+#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#0d2a12;border:1px solid var(--hi);padding:8px 12px;border-radius:4px;display:none;gap:10px;align-items:center;z-index:40}
+#toast.show{display:flex}
+details textarea{width:100%;min-height:90px;background:#030703;color:var(--ink);border:1px solid var(--line);font:13px var(--mono);margin-top:8px}
+</style>
+<section class="term" aria-label="Command line">
+  <pre id="tOut">Type HELP for commands.</pre>
+  <form class="prompt" id="tForm"><span>C:\&gt;</span><input id="tIn" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command"></form>
+</section>
+<div class="foot">
+  <button id="copyBk">COPY BACKUP</button>
+  <details><summary class="muted" style="cursor:pointer;padding:10px 0">Restore from backup</summary><textarea id="bkIn" placeholder="Paste backup JSON here"></textarea><button id="restore">RESTORE</button></details>
+  <span class="muted" style="align-self:center">Saved in this browser only.</span>
+</div>
+</div>
+<div id="toast" role="status"><span id="toastTxt"></span><button id="undo">UNDO</button></div>
+
+<script>
+{
+const KEY='mc-v1';
+const pad=n=>String(n).padStart(2,'0');
+const ds=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const pd=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const today=()=>ds(new Date());
+const addD=(s,n)=>{const d=pd(s);d.setDate(d.getDate()+n);return ds(d)};
+const diff=(a,b)=>Math.round((pd(b)-pd(a))/864e5);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=s=>pd(s).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'});
+const uid=()=>Math.random().toString(36).slice(2,9);
+const T=(t,due)=>({id:uid(),t,due,done:false});
+
+function seed(){return{
+  missions:[
+    {id:'asg',code:'ASG',name:'Programming assignment',due:'2027-01-15',tasks:[
+      T('Re-read the brief and marking criteria','2026-12-10'),T('Plan the structure: classes, menus, data','2026-12-12'),
+      T('Build the core features','2026-12-19'),T('Add input validation and error handling','2026-12-23'),
+      T('Test every feature and fix bugs','2027-01-05'),T('Write-up / documentation','2027-01-09'),
+      T('Final review and submit early','2027-01-12')]},
+    {id:'thy',code:'THY',name:'Driving theory test',due:'2027-01-13',tasks:[
+      T('Get a theory practice app','2026-12-09'),T('Road signs: Highway Code section','2026-12-16'),
+      T('Stopping distances and rules','2026-12-30'),T('3 hazard perception sessions','2027-01-06'),
+      T('Score 46+ on three mocks in a row','2027-01-10'),T('Check test centre, time and ID','2027-01-12')]},
+    {id:'mov',code:'MOV',name:'Move to new home',due:'2027-01-25',tasks:[
+      T('Confirm move date and key collection','2026-12-18'),T('Sort transport for your stuff','2027-01-08'),
+      T('Update address: bank, uni, GP, DVLA','2027-01-18'),T('Pack non-essentials','2027-01-20'),
+      T('Set up bills and Wi-Fi','2027-01-22'),T('Pack the first-night bag','2027-01-24')]},
+    {id:'uni',code:'UNI',name:'Back to uni',due:'2027-01-27',tasks:[
+      T('Check the new timetable','2027-01-20'),T('Sort travel from the new place','2027-01-26')]}],
+  events:[{id:uid(),date:'2026-12-10',label:'Last class before break'},{id:uid(),date:'2027-01-13',label:'THEORY TEST'},
+    {id:uid(),date:'2027-01-15',label:'ASSIGNMENT DUE'},{id:uid(),date:'2027-01-25',label:'MOVE DAY'},{id:uid(),date:'2027-01-27',label:'Uni resumes'}],
+  shifts:[6,0],
+  theory:{mock:[],hazard:[]},
+  vault:[{id:uid(),name:'Move fund',target:300,saved:0},{id:uid(),name:'Going out',target:100,saved:0},{id:uid(),name:'Rainy day',target:200,saved:0}],
+  credits:0,arcade:[],
+  comms:{name:'Firdaus',days:{},next:'',nextL:''},
+  active:'asg'
+}}
+let S;try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!S||!S.missions)S=seed();
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const $=id=>document.getElementById(id);
+const allTasks=()=>S.missions.flatMap(m=>m.tasks.map(t=>({...t,m})));
+let lastDel=null;
+
+function toast(msg,undo){$('toastTxt').textContent=msg;$('undo').style.display=undo?'':'none';$('toast').classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').classList.remove('show'),5000)}
+
+function dueCls(d,done){if(done)return'';const n=diff(today(),d);return n<0?'late':n===0?'today':''}
+function dueTxt(d){const n=diff(today(),d);return n<0?Math.abs(n)+'d late':n===0?'today':n===1?'tomorrow':fmt(d)}
+function taskRow(t,showTag){return`<div class="task${t.done?' done':''}" data-id="${t.id}"><button class="chk" data-act="tog" aria-label="Toggle done">${t.done?'✓':''}</button><span class="t">${showTag?`<span class="tag">${esc(t.m.code)}</span>`:''}${esc(t.t)}</span><span class="due ${dueCls(t.due,t.done)}">${t.due?dueTxt(t.due):''}</span><button class="x" data-act="del" aria-label="Delete task">×</button></div>`}
+
+function streak(set){let n=0,d=today();if(!set[d])d=addD(d,-1);while(set[d]){n++;d=addD(d,-1)}return n}
+
+const TOPICS={
+  'Alertness':'Mirrors–signal–manoeuvre, blind spots, distractions like phones and sat-navs.',
+  'Attitude':'Following distance (2-second rule in the dry), patience, giving way, horn and flashing-light rules.',
+  'Safety and your vehicle':'Tyre tread (1.6mm legal minimum), warning lights, fuel-saving and environment questions.',
+  'Safety margins':'Stopping distances: at least double in the wet, up to ten times on ice. Learn the chart.',
+  'Hazard awareness':'Spot hazards early, read road layout, alcohol, drugs and tiredness effects.',
+  'Vulnerable road users':'Pedestrians, cyclists, horse riders, motorcyclists — give at least 1.5m passing cyclists at up to 30mph.',
+  'Other types of vehicle':'Lorries, buses and trams: more room, bigger blind spots, longer stopping.',
+  'Vehicle handling':'Weather and road surfaces, engine braking downhill, fog lights only when visibility is under 100m.',
+  'Motorway rules':'Keep left unless overtaking, joining and leaving, hard shoulder and smart motorway signals.',
+  'Rules of the road':'Speed limits by road type, junctions, parking and right of way.',
+  'Road and traffic signs':'Circles order, triangles warn, rectangles inform. Drill road markings too.',
+  'Essential documents':'Licence, insurance, tax, MOT (from 3 years old) and when each is needed.',
+  'Incidents and emergencies':'What to do at a crash, first aid basics, warning triangle placement, tunnels.',
+  'Vehicle loading':'Roof racks, towing, loads and how weight changes handling.'};
+const weakSel=new Set();
+function drawTopics(){$('topics').innerHTML=Object.keys(TOPICS).map(t=>`<button type="button" data-t="${esc(t)}" class="${weakSel.has(t)?'on':''}" aria-pressed="${weakSel.has(t)}">${esc(t)}</button>`).join('')}
+
+function coach(){
+  const td=today(),days=diff(td,'2027-01-13');const M=S.theory.mock,H=S.theory.hazard;const lines=[];
+  if(days<0)return'<h3>COACH</h3><p>Test day has passed. Hope it went well — log the result in MISSIONS.</p>';
+  if(!M.length&&!H.length)return`<h3>COACH</h3><p>No data yet. Do one full mock in your app today, log the score and tick the topics you lost marks in. ${days} days to go.</p>`;
+  const r5=M.slice(-5),r3=M.slice(-3);
+  if(r5.length){
+    const avg=Math.round(r3.reduce((a,b)=>a+b.v,0)/r3.length*10)/10;const passes=r5.filter(s=>s.v>=43).length;
+    const ready=r3.length===3&&r3.every(s=>s.v>=46);
+    lines.push(ready?`<p><b style="color:var(--hi)">READY.</b> Last three mocks all 46+. Keep one mock every other day so it stays sharp.</p>`
+      :`<p>Recent average <b>${avg}/50</b> · passed ${passes} of last ${r5.length}. Target: three mocks in a row at 46+ (a safety buffer above the 43 pass mark).</p>`);
+    const cnt={};r5.forEach(s=>(s.weak||[]).forEach(t=>cnt[t]=(cnt[t]||0)+1));
+    const weak=Object.entries(cnt).sort((a,b)=>b[1]-a[1]).filter(x=>x[1]>=2||r5.length<3).slice(0,3);
+    if(weak.length)lines.push('<p>Focus next on:</p>'+weak.map(([t,n])=>`<p>▸ <b>${esc(t)}</b> <span class="muted">(${n} of last ${r5.length})</span><span class="tip">${esc(TOPICS[t]||'')} Do a topic-only test on this in your app before your next full mock.</span></p>`).join(''));
+    else if(!ready)lines.push('<p>No repeat weak topic yet — keep ticking the topics you drop marks in so I can spot a pattern.</p>');
+    if(r5.length>=3&&r5.at(-1).v<r5.at(-3).v-3)lines.push('<p>Scores dipped lately. Slow down, read every question twice, and use the flag-and-review option.</p>');
+  }else lines.push('<p>Log a multiple-choice mock too — that\'s 43/50 to pass.</p>');
+  if(H.length){const h3=H.slice(-3);const ha=Math.round(h3.reduce((a,b)=>a+b.v,0)/h3.length);
+    lines.push(ha>=50?`<p>Hazard perception averaging ${ha}/75 — comfortable. Keep one clip set every few days.</p>`
+      :`<p>Hazard perception averaging <b>${ha}/75</b> (pass 44). Click as soon as a hazard starts to develop — a car about to pull out, not when it's already out. Don't click in patterns; that scores zero.</p>`);}
+  else if(M.length>=2)lines.push('<p>No hazard perception logged yet — it\'s half the test. Do a clip set this week.</p>');
+  const last=[...M,...H].map(s=>s.d).sort().at(-1);const gap=last?diff(last,td):0;
+  if(gap>=2)lines.push(`<p style="color:var(--amber)">${gap} days since your last practice. A 10-minute topic test today keeps the streak alive.</p>`);
+  if(days<=7&&!(r3.length===3&&r3.every(s=>s.v>=46)))lines.push(`<p style="color:var(--amber)">${days} days left — switch to a full mock every day plus one hazard set.</p>`);
+  return`<h3>COACH · ${days} DAYS</h3>`+lines.join('');
+}
+
+function render(){
+  const td=today();
+  $('dateTxt').textContent=pd(td).toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long'});
+  // monitors
+  const mons=[['THEORY TEST','thy','2027-01-13'],['ASSIGNMENT','asg','2027-01-15'],['MOVE DAY','mov','2027-01-25'],['UNI RESUMES','uni','2027-01-27']];
+  $('monitors').innerHTML=mons.map(([l,id,d])=>{const m=S.missions.find(x=>x.id===id);const n=diff(td,d);const done=m?m.tasks.filter(t=>t.done).length:0,tot=m?m.tasks.length:0;const pct=tot?Math.round(done/tot*100):0;const behind=n<=14&&pct<60&&n>=0;
+    return`<div class="mon${behind?' warn':''}${n<0?' done':''}"><div class="lbl">${l}</div><div class="n">${n<0?'DONE':n}${n<0?'':'<small>days</small>'}</div><div class="d muted">${fmt(d)} · ${pct}% ready</div><div class="bar"><i style="width:${pct}%"></i></div></div>`}).join('');
+  // today
+  const at=allTasks();
+  const dueNow=at.filter(t=>!t.done&&t.due&&t.due<=td).sort((a,b)=>a.due.localeCompare(b.due));
+  const doneToday=at.filter(t=>t.done&&t.doneOn===td);
+  const next=at.filter(t=>!t.done&&t.due>td).sort((a,b)=>a.due.localeCompare(b.due)).slice(0,Math.max(0,4-dueNow.length));
+  const dow=pd(td).getDay();const shift=S.shifts.includes(dow);
+  $('today').innerHTML=(shift?`<div class="empty" style="color:var(--amber)">▲ Shift day — keep tasks light.</div>`:'')+
+    (dueNow.length?dueNow.map(t=>taskRow(t,1)).join(''):`<div class="empty">Nothing due today. Pull one forward:</div>`)+
+    next.map(t=>taskRow(t,1)).join('')+doneToday.map(t=>taskRow(t,1)).join('');
+  $('todayProg').textContent=doneToday.length+' done today';
+  const lateN=at.filter(t=>!t.done&&t.due&&t.due<td).length;
+  const nm=mons.map(([l,,d])=>[l,diff(td,d)]).filter(x=>x[1]>=0)[0];
+  $('brief').textContent='> '+(nm?nm[1]+' days to '+nm[0].toLowerCase()+'. ':'')+(dueNow.length?dueNow.length+' task'+(dueNow.length>1?'s':'')+' on deck':'Clear deck')+(lateN?', '+lateN+' overdue.':'.')+(shift?' Shift day.':'');
+  // missions
+  if(!S.missions.find(m=>m.id===S.active))S.active=S.missions[0].id;
+  $('misTabs').innerHTML=S.missions.map(m=>{const d=m.tasks.filter(t=>t.done).length;return`<button data-mis="${m.id}" class="${m.id===S.active?'on':''}">${esc(m.code)} ${d}/${m.tasks.length}</button>`}).join('');
+  const am=S.missions.find(m=>m.id===S.active);
+  const sorted=[...am.tasks].sort((a,b)=>(a.done-b.done)||(a.due||'9').localeCompare(b.due||'9'));
+  $('misList').innerHTML=`<div class="muted" style="font-size:13px;margin-bottom:4px">${esc(am.name)} · deadline ${fmt(am.due)}</div>`+(sorted.length?sorted.map(t=>taskRow({...t,m:am})).join(''):'<div class="empty">No tasks yet.</div>');
+  const tot=at.length,dn=at.filter(t=>t.done).length;$('misProg').textContent=dn+'/'+tot+' complete';
+  // schedule
+  $('shiftDays').innerHTML=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map((n,i)=>{const d=(i+1)%7;return`<button data-shift="${d}" style="min-height:34px;padding:4px 8px;${S.shifts.includes(d)?'border-color:var(--amber);color:var(--amber)':''}" aria-pressed="${S.shifts.includes(d)}">${n}</button>`}).join('');
+  let h='';for(let i=0;i<14;i++){const d=addD(td,i);const items=[];
+    if(S.shifts.includes(pd(d).getDay()))items.push(`<li class="shift">Work shift</li>`);
+    S.events.filter(e=>e.date===d).forEach(e=>items.push(`<li class="ev">${esc(e.label)} <button class="x" data-ev="${e.id}" aria-label="Remove event">×</button></li>`));
+    if(S.comms.next===d)items.push(`<li class="ev">♥ ${esc(S.comms.nextL||'Date')} with ${esc(S.comms.name)}</li>`);
+    at.filter(t=>!t.done&&t.due===d).forEach(t=>items.push(`<li class="${i===0?'dl':''}"><span class="tag">${esc(t.m.code)}</span>${esc(t.t)}</li>`));
+    h+=`<div class="day${i===0?' is-today':''}"><div class="dn">${i===0?'TODAY':pd(d).toLocaleDateString('en-GB',{weekday:'short',day:'numeric'})}</div><ul>${items.join('')||'<li class="muted">free</li>'}</ul></div>`}
+  $('sched').innerHTML=h;
+  // theory
+  const bars=(arr,max,pass)=>{const a=arr.slice(-14);return(a.length?a.map(s=>`<i class="${s.v>=pass?'pass':''}" style="height:${Math.max(4,s.v/max*100)}%" title="${esc(s.d)}: ${s.v}/${max}"></i>`).join(''):'<span class="muted" style="font-size:13px;align-self:center">No scores yet — log your first mock.</span>')+`<span class="pl" style="bottom:${pass/max*100}%"></span>`};
+  $('mockBars').innerHTML=bars(S.theory.mock,50,43);$('hazBars').innerHTML=bars(S.theory.hazard,75,44);
+  const tset={};[...S.theory.mock,...S.theory.hazard].forEach(s=>tset[s.d]=1);const ts=streak(tset);
+  const lm=S.theory.mock.at(-1);$('thStreak').textContent=(ts?ts+'-day streak':'no streak')+(lm?' · last '+lm.v+'/50':'');
+  $('coach').innerHTML=coach();
+  // vault
+  $('vault').innerHTML=S.vault.map(g=>{const p=Math.min(100,g.target?g.saved/g.target*100:0);return`<div class="goal" data-g="${g.id}"><div class="gt"><span>${esc(g.name)}</span><span style="white-space:nowrap">£${g.saved.toFixed(0)} / £${Number(g.target).toFixed(0)}</span></div><div class="meter"><i style="width:${p}%"></i></div><div class="row" style="margin-top:4px"><input type="number" inputmode="decimal" placeholder="£ amount" aria-label="Amount for ${esc(g.name)}" style="flex:1 1 100px"><button data-act="dep">+ ADD</button><button data-act="wd">− TAKE</button><button class="x" data-act="gdel" aria-label="Delete goal">×</button></div></div>`}).join('')||'<div class="empty">No goals yet.</div>';
+  $('vTot').textContent='£'+S.vault.reduce((a,g)=>a+g.saved,0).toFixed(0)+' saved';
+  // arcade
+  $('cred').textContent=S.credits;$('credHdr').textContent=S.credits;
+  const wk=addD(td,-6);const mins=S.arcade.filter(a=>a.d>=wk).reduce((a,b)=>a+b.m,0);
+  $('playWeek').textContent=(mins/60).toFixed(1)+' hrs played this week';
+  $('aLog').innerHTML=S.arcade.slice(-8).reverse().map(a=>`${esc(fmt(a.d))} — ${a.m} min GTA VI`).join('<br>');
+  // comms
+  if(document.activeElement!==$('cName'))$('cName').value=S.comms.name;
+  $('cNext').value=S.comms.next||'';if(document.activeElement!==$('cNextL'))$('cNextL').value=S.comms.nextL||'';
+  const spoke=!!S.comms.days[td];$('cToday').textContent=spoke?'✓ SPOKE TODAY':'SPOKE TODAY';$('cToday').style.color=spoke?'var(--hi)':'';
+  const cs=streak(S.comms.days);$('cStreak').textContent=cs?cs+'-day streak':'';
+  save();
+}
+
+function findTask(id){for(const m of S.missions){const i=m.tasks.findIndex(t=>t.id===id);if(i>-1)return{m,i,t:m.tasks[i]}}}
+function toggle(id){const f=findTask(id);if(!f)return;f.t.done=!f.t.done;if(f.t.done){f.t.doneOn=today();S.credits++;toast('+1 credit. Nice.')}else{delete f.t.doneOn;S.credits=Math.max(0,S.credits-1)}render()}
+function delTask(id){const f=findTask(id);if(!f)return;lastDel={kind:'task',mid:f.m.id,i:f.i,t:f.t};f.m.tasks.splice(f.i,1);toast('Task deleted.',1);render()}
+
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const tr=b.closest('.task');
+  if(tr&&b.dataset.act==='tog')return toggle(tr.dataset.id);
+  if(tr&&b.dataset.act==='del')return delTask(tr.dataset.id);
+  if(b.dataset.mis){S.active=b.dataset.mis;return render()}
+  if(b.dataset.shift){const d=+b.dataset.shift;S.shifts=S.shifts.includes(d)?S.shifts.filter(x=>x!==d):[...S.shifts,d];return render()}
+  if(b.dataset.ev){const i=S.events.findIndex(x=>x.id===b.dataset.ev);lastDel={kind:'ev',v:S.events[i]};S.events.splice(i,1);toast('Event removed.',1);return render()}
+  const g=b.closest('.goal');
+  if(g){const goal=S.vault.find(x=>x.id===g.dataset.g);const v=parseFloat(g.querySelector('input').value);
+    if(b.dataset.act==='gdel'){lastDel={kind:'goal',v:goal,i:S.vault.indexOf(goal)};S.vault=S.vault.filter(x=>x!==goal);toast('Goal deleted.',1);return render()}
+    if(!(v>0))return toast('Enter an amount first.');
+    goal.saved=Math.max(0,goal.saved+(b.dataset.act==='dep'?v:-v));toast((b.dataset.act==='dep'?'+£':'−£')+v+' · '+goal.name);return render()}
+});
+$('undo').onclick=()=>{if(!lastDel)return;const l=lastDel;
+  if(l.kind==='task'){const m=S.missions.find(x=>x.id===l.mid);m&&m.tasks.splice(l.i,0,l.t)}
+  if(l.kind==='ev')S.events.push(l.v);if(l.kind==='goal')S.vault.splice(l.i,0,l.v);
+  lastDel=null;$('toast').classList.remove('show');render()};
+$('addTask').onsubmit=e=>{e.preventDefault();const t=$('newTask').value.trim();if(!t)return;S.missions.find(m=>m.id===S.active).tasks.push(T(t,$('newDue').value||''));$('newTask').value='';render()};
+$('addEv').onsubmit=e=>{e.preventDefault();const l=$('evLabel').value.trim(),d=$('evDate').value;if(!l||!d)return toast('Add a label and a date.');S.events.push({id:uid(),date:d,label:l});$('evLabel').value='';render()};
+$('scType').onchange=()=>{$('topicWrap').style.display=$('scType').value==='mock'?'':'none'};
+$('topics').onclick=e=>{const b=e.target.closest('button');if(!b)return;const t=b.dataset.t;weakSel.has(t)?weakSel.delete(t):weakSel.add(t);b.classList.toggle('on');b.setAttribute('aria-pressed',weakSel.has(t))};
+$('addScore').onsubmit=e=>{e.preventDefault();const ty=$('scType').value,v=parseInt($('scVal').value,10),max=ty==='mock'?50:75;if(!(v>=0&&v<=max))return toast('Score must be 0–'+max+'.');const rec={d:today(),v};if(ty==='mock'){rec.weak=[...weakSel];weakSel.clear();drawTopics()}S.theory[ty].push(rec);$('scVal').value='';toast(v>=(ty==='mock'?43:44)?'Pass mark hit.':'Logged. Keep going.');render()};
+$('addGoal').onsubmit=e=>{e.preventDefault();const n=$('gName').value.trim(),t=parseFloat($('gTarget').value);if(!n||!(t>0))return toast('Add a name and a target.');S.vault.push({id:uid(),name:n,target:t,saved:0});$('gName').value='';$('gTarget').value='';render()};
+function play(c){if(S.credits<c)return toast('Not enough credits — finish a task first.');S.credits-=c;S.arcade.push({d:today(),m:c*30});toast('Enjoy. '+c*30+' min logged.');render()}
+$('playGta').onclick=()=>play(1);$('play2').onclick=()=>play(2);
+$('cName').onchange=e=>{S.comms.name=e.target.value.trim()||'Contact';render()};
+$('cToday').onclick=()=>{const d=today();if(S.comms.days[d])delete S.comms.days[d];else S.comms.days[d]=1;render()};
+$('cNext').onchange=e=>{S.comms.next=e.target.value;render()};$('cNextL').onchange=e=>{S.comms.nextL=e.target.value;render()};
+$('copyBk').onclick=async()=>{try{await navigator.clipboard.writeText(JSON.stringify(S));toast('Backup copied.')}catch(e){toast('Copy blocked by the browser.')}};
+$('restore').onclick=()=>{try{const v=JSON.parse($('bkIn').value);if(!v.missions)throw 0;S=v;$('bkIn').value='';toast('Restored.');render()}catch(e){toast('That backup did not parse.')}};
+
+// terminal
+const out=$('tOut');const say=s=>{out.textContent+='\n'+s;out.scrollTop=out.scrollHeight};
+const CMDS={
+  help:()=>'HELP · TODAY · COACH · ADD <ASG|THY|MOV|UNI> <task> · DONE <word> · SAVE <goal> <£> · PLAY · COUNTDOWN · CLEAR · REBOOT',
+  today:()=>{const at=allTasks().filter(t=>!t.done&&t.due&&t.due<=today());return at.length?at.map(t=>'['+t.m.code+'] '+t.t).join('\n'):'Nothing due. Pull something forward.'},
+  add:a=>{const m=S.missions.find(x=>x.code===(a[0]||'').toUpperCase());if(!m||!a[1])return'Usage: ADD ASG write test plan';m.tasks.push(T(a.slice(1).join(' '),''));render();return'Added to '+m.code+'.'},
+  done:a=>{const q=a.join(' ').toLowerCase();if(!q)return'Usage: DONE stopping';const t=allTasks().find(t=>!t.done&&t.t.toLowerCase().includes(q));if(!t)return'No open task matches "'+q+'".';toggle(t.id);return'✓ '+t.t+' (+1 credit)'},
+  save:a=>{const amt=parseFloat(a.at(-1));const q=a.slice(0,-1).join(' ').toLowerCase();const g=S.vault.find(x=>x.name.toLowerCase().includes(q));if(!g||!(amt>0))return'Usage: SAVE move 20';g.saved+=amt;render();return'£'+amt+' → '+g.name},
+  play:()=>{if(S.credits<1)return'0 credits. Finish a task.';play(1);return'30 min GTA VI logged. '+S.credits+' credits left.'},
+  coach:()=>{const d=document.createElement('div');d.innerHTML=coach().replace(/<\/p>/g,'\n').replace(/<span class="tip">/g,'\n  ');return d.textContent.trim()},
+  countdown:()=>S.missions.map(m=>m.code+'  '+diff(today(),m.due)+' days  '+fmt(m.due)).join('\n'),
+  clear:()=>{out.textContent='';return null},
+  reboot:()=>{runBoot();return null}
+};
+$('tForm').onsubmit=e=>{e.preventDefault();const raw=$('tIn').value.trim();$('tIn').value='';if(!raw)return;say('C:\\> '+raw);const [c,...a]=raw.split(/\s+/);const f=CMDS[c.toLowerCase()];const r=f?f(a):'Bad command or file name. Try HELP.';if(r)say(r)};
+
+// clock + boot
+const tick=()=>{$('clock').textContent=new Date().toLocaleTimeString('en-GB',{hour12:false})};tick();setInterval(tick,1000);
+let lastDay=today();setInterval(()=>{if(today()!==lastDay){lastDay=today();render()}},60000);
+function runBoot(){const lines=['MISSION CONTROL BIOS v1.0','MEMORY CHECK ......... OK','LOADING MISSIONS ..... '+S.missions.length+' FOUND','SYNCING CLOCK ........ '+new Date().toLocaleTimeString('en-GB',{hour12:false}),'','WELCOME BACK, OPERATOR.'];const el=$('bootTxt'),b=$('boot');b.classList.remove('off');let i=0;el.textContent='';
+  const step=()=>{if(i<lines.length){el.textContent+=lines[i++]+'\n';setTimeout(step,matchMedia('(prefers-reduced-motion:reduce)').matches?0:230)}else setTimeout(()=>b.classList.add('off'),450)};step()}
+$('boot').onclick=()=>$('boot').classList.add('off');
+drawTopics();render();runBoot();
+}
+</script>
+</body>
+</html>
